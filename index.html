@@ -1,0 +1,403 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="card fade-in">
+    <div class="card-header">
+        <h2>➕ Nueva Orden de Servicio</h2>
+    </div>
+    <div class="card-body">
+        <form id="createForm">
+            <div class="form-group">
+                <label for="client">👤 Cliente *</label>
+                <input type="text" id="client" placeholder="Nombre del cliente" required>
+            </div>
+            <div class="form-group">
+                <label for="description">📝 Descripción del Servicio *</label>
+                <textarea id="description" placeholder="Describa el servicio a realizar..." required></textarea>
+            </div>
+            <button type="submit" class="btn btn-primary" id="createBtn">
+                <span>Crear Orden</span>
+            </button>
+        </form>
+    </div>
+</div>
+
+<div class="card fade-in">
+    <div class="card-header">
+        <h2>📋 Órdenes de Servicio</h2>
+        <div class="btn-group">
+            <button class="btn btn-sm btn-warning" onclick="filterOrders('abierta')">⏳ Abiertas</button>
+            <button class="btn btn-sm btn-success" onclick="filterOrders('cerrada')">✅ Cerradas</button>
+            <button class="btn btn-sm btn-primary" onclick="filterOrders('todas')">📊 Todas</button>
+        </div>
+    </div>
+    <div class="card-body">
+        <div id="ordersContainer" class="orders-grid">
+            <!-- Las órdenes se cargarán aquí dinámicamente -->
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<!-- Modal de Edición -->
+<div id="editModal" class="modal">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3>✏️ Editar Orden de Servicio</h3>
+            <button class="modal-close" onclick="closeEditModal()">&times;</button>
+        </div>
+        <form id="editForm">
+            <input type="hidden" id="editOrderId">
+            <div class="form-group">
+                <label for="editClient">👤 Cliente *</label>
+                <input type="text" id="editClient" required>
+            </div>
+            <div class="form-group">
+                <label for="editDescription">📝 Descripción del Servicio *</label>
+                <textarea id="editDescription" required></textarea>
+            </div>
+            <div class="btn-group">
+                <button type="submit" class="btn btn-primary" id="saveEditBtn">Guardar Cambios</button>
+                <button type="button" class="btn btn-danger" onclick="closeEditModal()">Cancelar</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    let currentFilter = 'todas';
+    let isLoading = false;
+
+    // Formatear fecha
+    function formatDate(dateString) {
+        if (!dateString) return '';
+        const date = new Date(dateString);
+        return date.toLocaleString('es-ES', {
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+    }
+
+    // Cargar estadísticas
+    async function loadStatistics() {
+        try {
+            const res = await fetch('/api/statistics');
+            const stats = await res.json();
+            
+            const statsContainer = document.getElementById('statsContainer');
+            statsContainer.innerHTML = `
+                <div class="stat-card total">
+                    <div class="stat-number">${stats.total}</div>
+                    <div class="stat-label">Total</div>
+                </div>
+                <div class="stat-card abiertas">
+                    <div class="stat-number">${stats.abiertas}</div>
+                    <div class="stat-label">Abiertas</div>
+                </div>
+                <div class="stat-card cerradas">
+                    <div class="stat-number">${stats.cerradas}</div>
+                    <div class="stat-label">Cerradas</div>
+                </div>
+            `;
+        } catch (error) {
+            console.error('Error cargando estadísticas:', error);
+        }
+    }
+
+    // Cargar órdenes
+    async function loadOrders() {
+        if (isLoading) return;
+        
+        isLoading = true;
+        try {
+            const url = currentFilter === 'todas' 
+                ? '/api/orders' 
+                : `/api/orders?status=${currentFilter}`;
+            
+            const res = await fetch(url);
+            const orders = await res.json();
+            
+            const container = document.getElementById('ordersContainer');
+            
+            if (orders.length === 0) {
+                container.innerHTML = `
+                    <div class="empty-state">
+                        <div>📭</div>
+                        <p>No hay órdenes ${currentFilter === 'todas' ? '' : currentFilter}s</p>
+                        <p style="margin-top: 10px; font-size: 0.9rem; color: #95a5a6;">
+                            ${currentFilter === 'todas' 
+                                ? 'Crea tu primera orden usando el formulario de arriba'
+                                : `No hay órdenes ${currentFilter} en este momento`}
+                        </p>
+                    </div>
+                `;
+            } else {
+                container.innerHTML = orders.map(order => `
+                    <div class="order-card ${order.status === 'cerrada' ? 'cerrada' : ''} fade-in">
+                        <div class="order-header">
+                            <div class="order-id">#${order.id}</div>
+                            <div class="order-status status-${order.status}">
+                                ${order.status === 'abierta' ? '⏳ Abierta' : '✅ Cerrada'}
+                            </div>
+                        </div>
+                        <div class="order-client">${escapeHtml(order.client)}</div>
+                        <div class="order-desc">${escapeHtml(order.description)}</div>
+                        <div class="order-date">📅 Creada: ${formatDate(order.created_at)}</div>
+                        ${order.closed_at ? `<div class="order-date">🔒 Cerrada: ${formatDate(order.closed_at)}</div>` : ''}
+                        <div class="order-actions">
+                            ${order.status === 'abierta' ? `
+                                <button class="btn btn-sm btn-warning" onclick="openEditModal(${order.id}, '${escapeHtml(order.client)}', '${escapeHtml(order.description)}')">
+                                    ✏️ Editar
+                                </button>
+                                <button class="btn btn-sm btn-success" onclick="closeOrder(${order.id})">
+                                    ✅ Cerrar
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+                `).join('');
+            }
+            
+            // Actualizar botones de filtro
+            document.querySelectorAll('.btn-group button').forEach(btn => {
+                btn.classList.remove('btn-primary', 'btn-warning', 'btn-success');
+            });
+            
+            const activeBtn = {
+                'todas': '.btn-primary',
+                'abierta': '.btn-warning',
+                'cerrada': '.btn-success'
+            }[currentFilter];
+            
+            document.querySelector(`.btn-group button:nth-child(${{
+                'todas': 3,
+                'abierta': 1,
+                'cerrada': 2
+            }[currentFilter]})`).classList.add(activeBtn.substring(1));
+            
+        } catch (error) {
+            console.error('Error cargando órdenes:', error);
+            document.getElementById('ordersContainer').innerHTML = `
+                <div class="empty-state">
+                    <div>⚠️</div>
+                    <p>Error al cargar las órdenes</p>
+                    <p style="margin-top: 10px; font-size: 0.9rem; color: #e74c3c;">
+                        Verifica tu conexión o intenta nuevamente
+                    </p>
+                </div>
+            `;
+        } finally {
+            isLoading = false;
+        }
+    }
+
+    // Crear orden
+    async function createOrder(e) {
+        e.preventDefault();
+        
+        const client = document.getElementById('client').value.trim();
+        const description = document.getElementById('description').value.trim();
+        const btn = document.getElementById('createBtn');
+        
+        if (!client || !description) {
+            alert('Por favor completa todos los campos obligatorios');
+            return;
+        }
+        
+        btn.classList.add('loading');
+        btn.disabled = true;
+        
+        try {
+            const res = await fetch('/api/orders', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({client, description})
+            });
+            
+            const data = await res.json();
+            
+            if (res.ok) {
+                document.getElementById('createForm').reset();
+                await Promise.all([loadOrders(), loadStatistics()]);
+                showNotification('✅ Orden creada exitosamente', 'success');
+            } else {
+                showNotification(data.error || 'Error al crear la orden', 'error');
+            }
+        } catch (error) {
+            showNotification('Error de conexión con el servidor', 'error');
+        } finally {
+            btn.classList.remove('loading');
+            btn.disabled = false;
+        }
+    }
+
+    // Cerrar orden
+    async function closeOrder(orderId) {
+        if (!confirm('¿Estás seguro de que deseas cerrar esta orden?\nEsta acción no se puede deshacer.')) {
+            return;
+        }
+        
+        try {
+            const res = await fetch(`/api/orders/${orderId}/close`, { 
+                method: 'POST' 
+            });
+            
+            const data = await res.json();
+            
+            if (res.ok) {
+                await Promise.all([loadOrders(), loadStatistics()]);
+                showNotification('✅ Orden cerrada exitosamente', 'success');
+            } else {
+                showNotification(data.error || 'Error al cerrar la orden', 'error');
+            }
+        } catch (error) {
+            showNotification('Error de conexión', 'error');
+        }
+    }
+
+    // Abrir modal de edición
+    function openEditModal(id, client, description) {
+        document.getElementById('editOrderId').value = id;
+        document.getElementById('editClient').value = client;
+        document.getElementById('editDescription').value = description;
+        document.getElementById('editModal').classList.add('active');
+    }
+
+    // Cerrar modal de edición
+    function closeEditModal() {
+        document.getElementById('editModal').classList.remove('active');
+        document.getElementById('editForm').reset();
+    }
+
+    // Actualizar orden
+    async function updateOrder(e) {
+        e.preventDefault();
+        
+        const orderId = parseInt(document.getElementById('editOrderId').value);
+        const client = document.getElementById('editClient').value.trim();
+        const description = document.getElementById('editDescription').value.trim();
+        const btn = document.getElementById('saveEditBtn');
+        
+        if (!client || !description) {
+            alert('Por favor completa todos los campos');
+            return;
+        }
+        
+        btn.classList.add('loading');
+        btn.disabled = true;
+        
+        try {
+            const res = await fetch(`/api/orders/${orderId}`, {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({client, description})
+            });
+            
+            const data = await res.json();
+            
+            if (res.ok) {
+                closeEditModal();
+                await Promise.all([loadOrders(), loadStatistics()]);
+                showNotification('✅ Orden actualizada exitosamente', 'success');
+            } else {
+                showNotification(data.error || 'Error al actualizar la orden', 'error');
+            }
+        } catch (error) {
+            showNotification('Error de conexión', 'error');
+        } finally {
+            btn.classList.remove('loading');
+            btn.disabled = false;
+        }
+    }
+
+    // Filtrar órdenes
+    function filterOrders(status) {
+        currentFilter = status;
+        loadOrders();
+    }
+
+    // Notificaciones
+    function showNotification(message, type = 'info') {
+        // Eliminar notificación anterior
+        const old = document.getElementById('notification');
+        if (old) old.remove();
+        
+        // Crear nueva notificación
+        const notification = document.createElement('div');
+        notification.id = 'notification';
+        notification.style.cssText = `
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            padding: 15px 25px;
+            border-radius: 8px;
+            color: white;
+            font-weight: 500;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+            z-index: 9999;
+            animation: slideIn 0.3s, fadeOut 0.5s 2.5s forwards;
+        `;
+        
+        const colors = {
+            success: '#2ecc71',
+            error: '#e74c3c',
+            info: '#3498db'
+        };
+        
+        notification.style.background = colors[type] || colors.info;
+        notification.textContent = message;
+        
+        document.body.appendChild(notification);
+    }
+
+    // Escapar HTML para prevenir XSS
+    function escapeHtml(text) {
+        if (!text) return '';
+        const map = {
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#039;'
+        };
+        return text.replace(/[&<>"']/g, m => map[m]);
+    }
+
+    // Inicializar
+    document.getElementById('createForm').addEventListener('submit', createOrder);
+    document.getElementById('editForm').addEventListener('submit', updateOrder);
+    
+    // Cerrar modal al hacer clic fuera
+    document.getElementById('editModal').addEventListener('click', (e) => {
+        if (e.target.id === 'editModal') closeEditModal();
+    });
+    
+    // Cargar datos iniciales
+    Promise.all([loadOrders(), loadStatistics()]);
+    
+    // Recargar estadísticas cada 30 segundos
+    setInterval(loadStatistics, 30000);
+</script>
+
+<style>
+    @keyframes slideIn {
+        from {
+            transform: translateX(400px);
+            opacity: 0;
+        }
+        to {
+            transform: translateX(0);
+            opacity: 1;
+        }
+    }
+    
+    @keyframes fadeOut {
+        from { opacity: 1; }
+        to { opacity: 0; }
+    }
+</style>
+{% endblock %}
